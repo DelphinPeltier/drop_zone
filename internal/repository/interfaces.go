@@ -15,3 +15,9 @@ type OrderRepository interface {
 	Cancel(ctx context.Context, orderID int64) (*model.Order, error)
 	ExpireOldReservations(ctx context.Context, olderThan time.Time) (int, error)
 }
+
+type UserRepository interface {
+	Create(ctx context.Context, user *model.User) (*model.User, error)
+	GetByEmail(ctx context.Context, email string) (*model.User, error)
+	GetByID(ctx context.Context, id int64) (*model.User, error)
+}
