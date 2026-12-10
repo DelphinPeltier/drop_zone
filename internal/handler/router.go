@@ -21,10 +21,10 @@ func NewRouter(order *OrderHandler) *http.ServeMux {
 	// mux.HandleFunc("GET /drops/{id}/stats", drop.Stats)
 
 	// // Delphin — Order routes
-	// mux.HandleFunc("POST /drops/{id}/orders", order.Create)
-	// mux.HandleFunc("GET /orders/{id}", order.GetById)
-	// mux.HandleFunc("GET /me/orders", order.ListMine)
-	// mux.HandleFunc("POST /orders/{id}/pay", order.Pay)
+	mux.HandleFunc("POST /drops/{id}/orders", order.Create)
+	mux.HandleFunc("GET /orders/{id}", order.GetById)
+	mux.HandleFunc("GET /me/orders", order.ListMine)
+	mux.HandleFunc("POST /orders/{id}/pay", order.Pay)
 	mux.HandleFunc("POST /orders/{id}/cancel", order.Cancel)
 
 	return mux
