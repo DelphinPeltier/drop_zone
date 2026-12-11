@@ -44,6 +44,10 @@ func main() {
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret)
 	authHandler := handler.NewAuthHandler(authService)
 
+	dropRepo := repository.NewPostgresDropRepo(db)
+	dropService := service.NewDropService(dropRepo)
+	dropHandler := handler.NewDropHandler(dropService)
+
 	paymentCh := make(chan int64, 100)
 	orderRepo := repository.NewPostgresOrderRepo(db)
 	orderService := service.NewOrderService(orderRepo, paymentCh)
@@ -53,7 +57,7 @@ func main() {
 	paymentPool.Start()
 	worker.StartExpirationWorker(appCtx, orderRepo, cfg.ReservationTTL, 2*time.Second)
 
-	mux := handler.NewRouter(authHandler, orderHandler, authService)
+	mux := handler.NewRouter(authHandler, dropHandler, orderHandler, authService)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,

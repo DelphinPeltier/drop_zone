@@ -162,5 +162,22 @@ func (h *DropHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DropHandler) Stats(w http.ResponseWriter, r *http.Request) {
-	httputil.WriteError(w, http.StatusNotImplemented, "stats pas encore implémentées")
+	claims, ok := middleware.ClaimsFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+		return
+	}
+
+	dropID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
+		return
+	}
+
+	stats, err := h.service.GetStats(r.Context(), dropID, claims.UserID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, stats)
 }

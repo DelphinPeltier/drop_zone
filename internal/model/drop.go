@@ -27,10 +27,21 @@ func (d *Drop) UpdateStatus(now time.Time) {
 	if now.Before(d.OpensAt) {
 		d.Status = DropStatusUpcoming
 
-	}else if d.RemainingStock <= 0 {
+	} else if d.RemainingStock <= 0 {
 		d.Status = DropStatusSoldOut
 
-	}else {
+	} else {
 		d.Status = DropStatusLive
 	}
+}
+
+// DropStats regroupe les statistiques d'un drop pour son vendeur (GET /drops/{id}/stats).
+type DropStats struct {
+	Stock          int   `json:"stock"`
+	Reserved       int   `json:"reserved"`
+	PaymentPending int   `json:"payment_pending"`
+	Paid           int   `json:"paid"`
+	PaymentFailed  int   `json:"payment_failed"`
+	Remaining      int   `json:"remaining"`
+	RevenueCents   int64 `json:"revenue_cents"`
 }

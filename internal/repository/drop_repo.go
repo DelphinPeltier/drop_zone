@@ -93,6 +93,40 @@ func (r *PostgresDropRepo) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (r *PostgresDropRepo) GetStats(ctx context.Context, dropID int64) (*model.DropStats, error) {
+	const query = `
+		SELECT
+			d.stock,
+			d.remaining_stock,
+			COUNT(o.id) FILTER (WHERE o.status = 'reserved') AS reserved,
+			COUNT(o.id) FILTER (WHERE o.status = 'payment_pending') AS payment_pending,
+			COUNT(o.id) FILTER (WHERE o.status = 'paid') AS paid,
+			COUNT(o.id) FILTER (WHERE o.status = 'payment_failed') AS payment_failed,
+			COALESCE(COUNT(o.id) FILTER (WHERE o.status = 'paid') * d.price_cents, 0) AS revenue_cents
+		FROM drops d
+		LEFT JOIN orders o ON o.drop_id = d.id
+		WHERE d.id = $1
+		GROUP BY d.id, d.stock, d.remaining_stock, d.price_cents`
+
+	var stats model.DropStats
+	err := r.db.QueryRowContext(ctx, query, dropID).Scan(
+		&stats.Stock,
+		&stats.Remaining,
+		&stats.Reserved,
+		&stats.PaymentPending,
+		&stats.Paid,
+		&stats.PaymentFailed,
+		&stats.RevenueCents,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, model.ErrNotFound
+		}
+		return nil, err
+	}
+	return &stats, nil
+}
+
 // scanDrops lit toutes les lignes d'un SELECT de drops (utilisé par List et ListBySeller).
 func scanDrops(rows *sql.Rows) ([]model.Drop, error) {
 	drops := []model.Drop{}

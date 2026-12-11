@@ -28,4 +28,5 @@ type DropRepository interface {
 	List(ctx context.Context, status model.DropStatus, offset, limit int) ([]model.Drop, error)
 	Update(ctx context.Context, drop *model.Drop) (*model.Drop, error)
 	Delete(ctx context.Context, id int64) error
+	GetStats(ctx context.Context, dropID int64) (*model.DropStats, error)
 }
