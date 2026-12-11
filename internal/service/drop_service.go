@@ -139,6 +139,17 @@ func (s *DropService) Delete(ctx context.Context, id, sellerID int64) error {
 	return s.repo.Delete(ctx, id)
 }
 
+func (s *DropService) GetStats(ctx context.Context, id, sellerID int64) (*model.DropStats, error) {
+	drop, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if drop.SellerID != sellerID {
+		return nil, model.ErrForbidden
+	}
+	return s.repo.GetStats(ctx, id)
+}
+
 // ownedDropBeforeOpening applique les 3 vérifications communes à PATCH et DELETE,
 // dans l'ordre des codes HTTP : 404 → 403 → 409.
 func (s *DropService) ownedDropBeforeOpening(ctx context.Context, id, sellerID int64) (*model.Drop, error) {

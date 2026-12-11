@@ -1,87 +1,115 @@
+# Architecture — DropZone
 
-  1. Ayman — Authentification & Drops
-  Authentification & Sécurité
+## 1. Vue d'ensemble et architecture en couches
 
-  • Hachage des mots de passe avec bcrypt.
-  • JWT avec github.com/golang-jwt/jwt/v5 (génération et validation).
-  • Middlewares HTTP :
-      • Extraction et validation du token JWT (renvoie 401 si absent/invalide).
-      • Contrôle des rôles buyer / seller (renvoie 403 si mauvais rôle).
-  • Endpoints Auth :
-      • POST /auth/register (public) → 201 (erreurs : 400, 409 e-mail déjà pris, 422).
-      • POST /auth/login (public) → 200 + jeton JWT (erreur : 401).
-  
-  
-  Gestion des Drops
+DropZone suit une architecture stricte en **3 couches reliées par des interfaces**, afin de séparer le protocole HTTP, les règles métier et l'accès SQL, et de permettre des tests unitaires sans base de données.
 
-  • Modèle & statut calculé : upcoming, live, sold_out, closed (à partir de l'heure d'ouverture et du stock disponible).
-  • Validation des données (prix, stock, date d'ouverture, etc.).
-  • Règles métier vendeur :
-      • Seul un seller peut créer un drop.
-      • Seul le vendeur propriétaire du drop peut le modifier (avant son ouverture uniquement, sinon 409), le supprimer et
-      consulter ses stats.
-  • Endpoints Drops :
-      • GET /drops?status=...&page=...&limit=... (public) → 200 liste paginée (erreur : 400).
-      • GET /drops/{id} (public) → 200 (erreur : 404).
-      • POST /drops (seller) → 201 + en-tête Location (erreurs : 401, 403, 422).
-      • PATCH /drops/{id} (vendeur du drop) → 200 (erreurs : 403, 404, 409 si déjà ouvert).
-      • DELETE /drops/{id} (vendeur du drop) → 204 (erreurs : 403, 404, 409 si déjà ouvert).
-      • GET /drops/{id}/stats (vendeur du drop) → 200 : stock, réservées, en paiement, payées, restantes, chiffre d'affaires
-      (erreurs : 403, 404) (à coordonner avec la table orders de Delphin).
-  Tests & Qualité (partie Ayman)
+```mermaid
+flowchart TD
+    Client["Client HTTP / Simulateur cmd/rush"]
+    MW["Middlewares HTTP (RequireAuth JWT / RequireRole)"]
+    H["Handlers HTTP (internal/handler)"]
+    S["Services métier (internal/service)"]
+    R["Repositories SQL (internal/repository)"]
+    DB[("PostgreSQL (drops, orders, users)")]
+    CH(("Channel paymentCh"))
+    WP["Pool de N workers de paiement (internal/worker)"]
+    EXP["Goroutine d'expiration (internal/worker)"]
 
-  • Architecture handler → service → repository
-  • Tests unitaires en table des services Auth et Drops.
-  • Tests des handlers avec net/http/httptest (codes de statut, rôles 401/403, pagination, validation).
+    Client -->|HTTP JSON| MW
+    MW -->|r.Context + Claims| H
+    H -->|Interfaces / DTO| S
+    S -->|Interfaces Repository| R
+    R -->|Transactions SQL| DB
+    S -->|POST /pay : orderID| CH
+    CH --> WP
+    WP -->|CompletePayment| R
+    EXP -->|Ticker : ExpireOldReservations| R
+```
 
+### Rôle de chaque couche
+- **`internal/handler`** : décode les requêtes HTTP (URL, query params, JSON), extrait l'utilisateur authentifié via `middleware.ClaimsFrom(r.Context())`, appelle le service et traduit les erreurs métier (`internal/model/errors.go`) en codes HTTP (`400`, `401`, `403`, `404`, `409`, `422`, `500`). Aucune requête SQL n'y figure.
+- **`internal/service`** : porte toutes les règles métier (validation, hachage `bcrypt`, JWT, vérification de propriété, protection concurrente par `sync.Mutex`, envoi asynchrone dans `paymentCh`). Dépend uniquement des **interfaces** définies dans `internal/repository/interfaces.go`.
+- **`internal/repository`** : seule couche qui accède à `*sql.DB` (PostgreSQL via `pgx/v5/stdlib`). Gère les transactions SQL, les verrous atomiques en base et le mapping vers `internal/model`.
+- **`internal/worker`** : tâches concurrentes d'arrière-plan (`PaymentPool` et `StartExpirationWorker`).
+- **`cmd/api/main.go`** : assemble les dépendances, lance les workers et orchestre l'arrêt propre (`Graceful Shutdown`).
 
+---
 
-  2. Delphin — Commandes & Concurrence
+## 2. Comment nous garantissons l'absence de survente
 
-  Gestion des Commandes & Règles métier
+La promesse centrale de DropZone est l'invariant :
 
-  • Cycle de vie d'une commande : reserved → payment_pending → paid ou payment_failed ; reserved → expired ou cancelled.
-  • Restitution au stock : toute commande payment_failed, expired ou cancelled rend sa paire au stock.
-  • Règles métier :
-      • Jamais de survente : réservées + en paiement + payées <= stock.
-      • 1 paire max par acheteur et par drop (même avec 50 requêtes simultanées).
-      • Pas avant l'heure : refuser si le drop n'est pas encore ouvert (409).
-  • Endpoints Commandes :
-      • POST /drops/{id}/orders (buyer) → 201 commande reserved (erreurs : 404, 409 épuisé / pas encore ouvert / déjà
-      commandé).
-      • GET /orders/{id} (acheteur de la commande uniquement) → 200 (erreurs : 403, 404).
-      • GET /me/orders (connecté) → 200 liste paginée (erreur : 401).
-      • POST /orders/{id}/pay (acheteur de la commande) → 202 Accepted immédiat (erreurs : 404, 409 statut incompatible).
-      • POST /orders/{id}/cancel (acheteur de la commande) → 200 + restitution stock (erreurs : 404, 409).
+> **À tout instant : `réservées + en paiement + payées <= stock du drop`**  
+> **Et au maximum 1 paire active par acheteur et par drop.**
 
+Nous combinons **trois niveaux de protection complémentaires** lors d'une réservation (`POST /drops/{id}/orders`) :
 
-  Concurrence & Temps réel backend
+```mermaid
+sequenceDiagram
+    participant G as 1 000 Goroutines HTTP
+    participant S as OrderService (sync.Mutex)
+    participant R as PostgresOrderRepo (BeginTx)
+    participant DB as PostgreSQL
 
-  • Double protection du stock :
-      • Dans le code avec sync.Mutex.
-      • En base de données via transaction SQL ou UPDATE ... WHERE stock > 0 + contrainte d'unicité (drop_id, buyer_id) active.
-  • Pool de N workers de paiement :
-      • POST /orders/{id}/pay pousse la commande dans un channel et répond 202.
-      • Les workers consomment le channel, simulent un délai aléatoire + ~10 % de refus (paid vs payment_failed + remise en
-      stock).
-  • Goroutine d'expiration :
-      • Tourne en arrière-plan pour expirer les commandes reserved au-delà du délai configurable (variable d'env) et remettre
-      les paires en stock.
-  • Arrêt propre (Graceful Shutdown) :
-      • signal.NotifyContext + http.Server.Shutdown : sur Ctrl+C, l'API n'accepte plus de requêtes, ferme/draine le channel,
-      laisse les workers terminer les paiements en cours, puis stoppe proprement.
+    G->>S: Reserve(dropID, buyerID)
+    Note over S: s.mu.Lock() / defer s.mu.Unlock()<br/>1 seule goroutine en section critique
+    S->>R: repo.Reserve(ctx, dropID, buyerID)
+    R->>DB: BEGIN TRANSACTION
+    R->>DB: SELECT opens_at FROM drops WHERE id = $1
+    Note over R: Vérifie existence (404)<br/>et ouverture opens_at <= NOW() (409)
+    R->>DB: UPDATE drops SET remaining_stock = remaining_stock - 1<br/>WHERE id = $1 AND remaining_stock > 0
+    Note over DB: Verrou de ligne PostgreSQL +<br/>CHECK (remaining_stock >= 0)<br/>Si 0 ligne modifiée → ErrOutOfStock (409)
+    R->>DB: INSERT INTO orders (drop_id, buyer_id, status='reserved')
+    Note over DB: Index unique partiel idx_orders_active_unique<br/>sur (drop_id, buyer_id) WHERE status IN ('reserved','payment_pending','paid')<br/>Si code 23505 → ROLLBACK + ErrAlreadyOrdered (409)
+    R->>DB: COMMIT
+    R-->>S: *model.Order (201 Created)
+    S-->>G: Réponse JSON 201
+```
 
-  Simulateur cmd/rush
-  • Création des acheteurs (ou lecture depuis un fichier).
-  • Envoi massif simultané de commandes : goroutines, sync.WaitGroup, http.Client partagé.
-  • Lancement des paiements, comptage des codes HTTP, affichage du bilan.
-  • Vérification de l'invariant via GET /drops/{id}/stats (code de sortie 1 en cas de survente).
-  • Second scénario obligatoire : un même acheteur qui envoie 50 commandes simultanées (doit n'en obtenir qu'une seule).
+### Détail des 3 verrous
+1. **Verrou mémoire Go (`sync.Mutex` dans `OrderService`)** : sérialise les réservations et annulations au sein du processus Go. Validé par le test de concurrence à 500 goroutines avec `go test -race ./...` (le mock de test n'a volontairement aucun verrou interne).
+2. **Décrémentation atomique + transaction SQL (`PostgresOrderRepo.Reserve`)** :
+   - `UPDATE drops SET remaining_stock = remaining_stock - 1 WHERE id = $1 AND remaining_stock > 0` pose un verrou de ligne en base et vérifie `RowsAffected() == 0`.
+   - Une contrainte `CHECK (remaining_stock >= 0 AND remaining_stock <= stock)` sur la table `drops` interdit matériellement un stock négatif.
+   - En cas d'erreur sur l'`INSERT` (ex. double commande), `defer tx.Rollback()` annule automatiquement le `-1` sur `remaining_stock`.
+3. **Unicité en base pour la règle « 1 paire par acheteur et par drop »** :
+   - Un index unique partiel PostgreSQL :
+     ```sql
+     CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_active_unique
+         ON orders (drop_id, buyer_id)
+         WHERE status IN ('reserved', 'payment_pending', 'paid');
+     ```
+   - Empêche toute double commande active même sous forte concurrence (code PostgreSQL `23505` traduit en `409 Conflict`), tout en conservant l'historique des commandes expirées, annulées ou refusées.
 
-  Tests & Qualité (partie Delphin)
+---
 
-  • Architecture handler → service → repository + interfaces pour orders.
-  • Tests unitaires en table du service Orders.
-  • Tests des handlers avec net/http/httptest.
-  • Test de concurrence obligatoire : 500 goroutines commandent sur un drop de 50 paires → vérifier qu'exactement 50 commandes
-  sont acceptées, lancé avec go test -race ./....
+## 3. Cycle de vie d'une commande, paiement asynchrone et restitution du stock
+
+```mermaid
+stateDiagram-v2
+    [*] --> reserved : POST /drops/{id}/orders (stock - 1)
+    reserved --> payment_pending : POST /orders/{id}/pay (202 + push paymentCh)
+    reserved --> expired : Goroutine d'expiration (TTL dépassé, stock + 1)
+    reserved --> cancelled : POST /orders/{id}/cancel (stock + 1)
+    payment_pending --> paid : Worker paiement accepté (90%)
+    payment_pending --> payment_failed : Worker paiement refusé (10%, stock + 1)
+    paid --> [*]
+    payment_failed --> [*]
+    expired --> [*]
+    cancelled --> [*]
+```
+
+- **Transitions atomiques** : chaque `UPDATE orders` vérifie le statut attendu dans le `WHERE` (`WHERE id = $2 AND status = 'reserved'`), ce qui empêche toute course entre l'expiration automatique, l'annulation et le paiement.
+- **Restitution transactionnelle** : `Cancel`, `CompletePayment(succeeded=false)` et `ExpireOldReservations` mettent à jour le statut de la commande **et** réincrémentent `drops.remaining_stock` dans une seule transaction SQL.
+
+---
+
+## 4. Arrêt propre (Graceful Shutdown)
+
+Sur réception de `Ctrl+C` (`os.Interrupt`) ou `SIGTERM` (`signal.NotifyContext` dans `cmd/api/main.go`) :
+1. **`appCtx` est annulé** → la goroutine d'expiration (`StartExpirationWorker`) quitte proprement son `select` et stoppe son `time.Ticker`.
+2. **`srv.Shutdown(shutdownCtx)`** → le serveur HTTP cesse d'accepter de nouvelles connexions et laisse jusqu'à 10s aux requêtes en cours pour se terminer. Plus aucun handler ne peut donc écrire dans `paymentCh`.
+3. **`close(paymentCh)`** → signale aux N workers de paiement qu'aucun nouveau ticket n'arrivera.
+4. **`paymentPool.Wait()`** → bloque l'arrêt jusqu'à ce que tous les paiements déjà en cours soient persistés en base.
+5. **`defer db.Close()`** → ferme proprement le pool PostgreSQL.
