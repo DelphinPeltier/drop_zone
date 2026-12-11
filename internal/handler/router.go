@@ -1,6 +1,6 @@
 package handler
 
-import "net/http"
+import("net/http") 
 
 func NewRouter(order *OrderHandler) *http.ServeMux {
 	mux := http.NewServeMux()
@@ -8,11 +8,11 @@ func NewRouter(order *OrderHandler) *http.ServeMux {
 	// Health - dede
 	mux.HandleFunc("GET /health", Health)
 
-	// // TODO Gabriel — Auth routes
+	// // TODO ayman — Auth routes
 	// mux.HandleFunc("POST /auth/register", auth.Register)
 	// mux.HandleFunc("POST /auth/login", auth.Login)
 
-	// // TODO Gabriel — Drop routes
+	// // TODO ayman — Drop routes
 	// mux.HandleFunc("GET /drops", drop.List)
 	// mux.HandleFunc("GET /drops/{id}", drop.GetByID)
 	// mux.HandleFunc("POST /drops", drop.Create)
@@ -22,7 +22,7 @@ func NewRouter(order *OrderHandler) *http.ServeMux {
 
 	// // Delphin — Order routes
 	mux.HandleFunc("POST /drops/{id}/orders", order.Create)
-	mux.HandleFunc("GET /orders/{id}", order.GetById)
+	mux.HandleFunc("GET /orders/{id}", order.GetByID)
 	mux.HandleFunc("GET /me/orders", order.ListMine)
 	mux.HandleFunc("POST /orders/{id}/pay", order.Pay)
 	mux.HandleFunc("POST /orders/{id}/cancel", order.Cancel)
