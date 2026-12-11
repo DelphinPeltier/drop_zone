@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"errors"
 	"dropzone/internal/model"
+	"dropzone/internal/middleware"
 )
 
 type OrderHandler struct {
@@ -26,21 +27,27 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		case errors.Is(err, model.ErrOutOfStock),
 			errors.Is(err, model.ErrDropNotOpen),
 			errors.Is(err, model.ErrAlreadyOrdered),
-			errors.Is(err, model.ErrInvalidStatus):
+			errors.Is(err, model.ErrInvalidStatus),
+			errors.Is(err, model.ErrAlreadyOpened),
+			errors.Is(err, model.ErrEmailTaken):
 			httputil.WriteError(w, http.StatusConflict, err.Error())
+		case errors.Is(err,model.ErrInvalidCredentials):
+			httputil.WriteError(w, http.StatusUnauthorized, err.Error())
+		case  errors.Is(err, model.ErrInvalidInput):
+			httputil.WriteError(w, http.StatusUnprocessableEntity, err.Error())
 		default:
 			httputil.WriteError(w, http.StatusInternalServerError, "erreur interne")
 	}
 }
 
 
-func getBuyerID(r *http.Request) int64 {
-        if id, err := strconv.ParseInt(r.Header.Get("X-Buyer-ID"), 10, 64); err == nil && id > 0 {
-            return id
-        }
-        return 1
-    }
-
+func getBuyerID(r *http.Request) (int64, bool) {
+	claims, ok := middleware.ClaimsFrom(r.Context())
+	if !ok {
+		return 0, false
+	}
+	return claims.UserID, true
+}
 
 
 func (o *OrderHandler) GetByID(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +56,11 @@ func (o *OrderHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
 		return 
 	}
-	buyerID := getBuyerID(r)
+	buyerID, ok := getBuyerID(r)
+    if !ok {
+        httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+        return
+    }
 	order, err := o.service.GetByID(r.Context(), orderID,buyerID)
 	if err != nil {
 		writeServiceError(w, err)
@@ -59,7 +70,11 @@ func (o *OrderHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o *OrderHandler) ListMine(w http.ResponseWriter, r *http.Request) {
-	buyerID := getBuyerID(r)
+	buyerID, ok := getBuyerID(r)
+    if !ok {
+        httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+        return
+    }
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	orders, err := o.service.ListByBuyer(r.Context(), buyerID, page, limit)
@@ -77,7 +92,11 @@ func (o *OrderHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
 		return 
 	}
-	buyerID := getBuyerID(r)
+	buyerID, ok := getBuyerID(r)
+    if !ok {
+        httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+        return
+    }
 	order, err := o.service.Reserve(r.Context(), dropID, buyerID ) 
 	if err != nil {
 		writeServiceError(w, err)
@@ -93,7 +112,11 @@ func (o *OrderHandler) Pay(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
 		return 
 	}
-	buyerID := getBuyerID(r)
+	buyerID, ok := getBuyerID(r)
+    if !ok {
+        httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+        return
+    }
 	order, err := o.service.Pay(r.Context(), orderID,buyerID ) 
 	if err != nil {
 		writeServiceError(w, err)
@@ -109,7 +132,11 @@ func (o *OrderHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
 		return 
 	}
-	buyerID := getBuyerID(r)
+	buyerID, ok := getBuyerID(r)
+    if !ok {
+        httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+        return
+    }
 	order, err := o.service.Cancel(r.Context(), orderID,buyerID ) 
 	if err != nil {
 		writeServiceError(w, err)

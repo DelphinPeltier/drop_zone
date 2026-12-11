@@ -11,6 +11,23 @@ import (
 	"time"
 )
 
+// fakeTokenParser simule la vérification JWT dans les tests HTTP :
+// "buyer-1" -> user 1 (buyer), "buyer-2" -> user 2 (buyer), "seller-1" -> user 10 (seller).
+type fakeTokenParser struct{}
+
+func (fakeTokenParser) ParseToken(token string) (*service.Claims, error) {
+	switch token {
+	case "buyer-1":
+		return &service.Claims{UserID: 1, Role: model.RoleBuyer}, nil
+	case "buyer-2":
+		return &service.Claims{UserID: 2, Role: model.RoleBuyer}, nil
+	case "seller-1":
+		return &service.Claims{UserID: 10, Role: model.RoleSeller}, nil
+	default:
+		return nil, model.ErrInvalidCredentials
+	}
+}
+
 // stubOrderRepo implémente repository.OrderRepository en mémoire pour tester les handlers HTTP.
 type stubOrderRepo struct {
 	stock  int
@@ -99,9 +116,9 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 	repo := newStubOrderRepo(2)
 	paymentCh := make(chan int64, 10)
 	svc := service.NewOrderService(repo, paymentCh)
-	mux := NewRouter(NewOrderHandler(svc))
+	mux := NewRouter(NewOrderHandler(svc), fakeTokenParser{})
 
-	// 1. GET /health -> 200
+	// 1. GET /health (public) -> 200
 	t.Run("GET /health", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		rec := httptest.NewRecorder()
@@ -111,9 +128,31 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 2. POST /drops/abc/orders -> 400 (ID invalide)
+	// 2. Sans token -> 401 Unauthorized
+	t.Run("POST /drops/1/orders sans token -> 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/drops/1/orders", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attendu 401, obtenu %d", rec.Code)
+		}
+	})
+
+	// 3. Mauvais rôle (seller sur route buyer) -> 403 Forbidden
+	t.Run("POST /drops/1/orders rôle seller -> 403", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/drops/1/orders", nil)
+		req.Header.Set("Authorization", "Bearer seller-1")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("attendu 403, obtenu %d", rec.Code)
+		}
+	})
+
+	// 4. POST /drops/abc/orders -> 400 (ID invalide)
 	t.Run("POST /drops/abc/orders -> 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/drops/abc/orders", nil)
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
@@ -121,10 +160,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 3. POST /drops/1/orders -> 201 Created
+	// 5. POST /drops/1/orders -> 201 Created
 	t.Run("POST /drops/1/orders -> 201", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/drops/1/orders", nil)
-		req.Header.Set("X-Buyer-ID", "1")
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusCreated {
@@ -139,10 +178,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 4. Même acheteur recommande -> 409 Conflict
+	// 6. Même acheteur recommande -> 409 Conflict
 	t.Run("POST /drops/1/orders doublon -> 409", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/drops/1/orders", nil)
-		req.Header.Set("X-Buyer-ID", "1")
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusConflict {
@@ -150,10 +189,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 5. GET /orders/1 par un autre acheteur -> 403 Forbidden
+	// 7. GET /orders/1 par un autre acheteur -> 403 Forbidden
 	t.Run("GET /orders/1 mauvais acheteur -> 403", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/orders/1", nil)
-		req.Header.Set("X-Buyer-ID", "2")
+		req.Header.Set("Authorization", "Bearer buyer-2")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
@@ -161,10 +200,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 6. GET /orders/999 -> 404 Not Found
+	// 8. GET /orders/999 -> 404 Not Found
 	t.Run("GET /orders/999 -> 404", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/orders/999", nil)
-		req.Header.Set("X-Buyer-ID", "1")
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound {
@@ -172,10 +211,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 7. GET /me/orders -> 200 OK
+	// 9. GET /me/orders -> 200 OK
 	t.Run("GET /me/orders -> 200", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/me/orders?page=1&limit=10", nil)
-		req.Header.Set("X-Buyer-ID", "1")
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -183,10 +222,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 8. POST /orders/1/pay -> 202 Accepted
+	// 10. POST /orders/1/pay -> 202 Accepted
 	t.Run("POST /orders/1/pay -> 202", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/orders/1/pay", nil)
-		req.Header.Set("X-Buyer-ID", "1")
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusAccepted {
@@ -194,10 +233,10 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 		}
 	})
 
-	// 9. POST /orders/1/cancel après /pay -> 409 Conflict
+	// 11. POST /orders/1/cancel après /pay -> 409 Conflict
 	t.Run("POST /orders/1/cancel après pay -> 409", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/orders/1/cancel", nil)
-		req.Header.Set("X-Buyer-ID", "1")
+		req.Header.Set("Authorization", "Bearer buyer-1")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusConflict {
