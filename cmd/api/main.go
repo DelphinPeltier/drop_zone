@@ -9,6 +9,14 @@ import (
 	"dropzone/internal/database"
 	"dropzone/internal/config"
 	"dropzone/internal/handler"
+	"dropzone/internal/repository"
+	"dropzone/internal/service"
+	"dropzone/internal/worker"
+	"os"
+	"os/signal"
+	"syscall"
+	"errors"
+	
 )
 func main() {
 	cfg, err := config.Load()  
@@ -16,8 +24,13 @@ func main() {
 		log.Fatal("Erreur de chargement de configuration:", err)
 	}
 	fmt.Println("Connexion à la base de données...")
+	
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
+	
+	appCtx, stop := signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
+	defer stop()
+
 	db, err := database.Open(ctx,cfg.DatabaseURL)
 	if err != nil {
 		log.Fatal("Erreur de connexion à la base de données:", err)
@@ -25,9 +38,39 @@ func main() {
 	defer db.Close()
 	fmt.Println("Connexion à la base de données réussie")
 
-	orderHandler := handler.NewOrderHandler()
+	paymentCh := make(chan int64,100)
+	orderRepo := repository.NewPostgresOrderRepo(db)
+	orderService := service.NewOrderService(orderRepo, paymentCh)
+	orderHandler := handler.NewOrderHandler(orderService)
+	paymentPool := worker.NewPaymentPool(orderRepo, paymentCh, cfg.PaymentWorkers)
+	paymentPool.Start()
+	worker.StartExpirationWorker(appCtx, orderRepo, cfg.ReservationTTL, 2*time.Second)
+	
     mux := handler.NewRouter(orderHandler)
-    log.Printf("Serveur lancé sur le port %s", cfg.Port)
-    log.Fatal(http.ListenAndServe(":"+cfg.Port, mux))
+
+	srv := &http.Server{
+        Addr:    ":" + cfg.Port,
+        Handler: mux,
+    }
+
+    go func() {
+        log.Printf("Serveur lancé sur le port %s", cfg.Port)
+        if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+            log.Fatalf("erreur serveur HTTP : %v", err)
+        }
+    }()
+
+    <-appCtx.Done()
+    log.Println("Arrêt en cours...")
+
+    shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancelShutdown()
+    if err := srv.Shutdown(shutdownCtx); err != nil {
+        log.Printf("erreur arrêt HTTP : %v", err)
+    }
+
+    close(paymentCh)
+    paymentPool.Wait()
+    log.Println("Serveur arrêté proprement.")
 
 }
