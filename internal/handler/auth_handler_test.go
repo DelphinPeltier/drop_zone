@@ -62,7 +62,7 @@ func newTestServer(t *testing.T) (http.Handler, *fakeUserRepo, *service.AuthServ
 	t.Helper()
 	repo := &fakeUserRepo{users: map[string]*model.User{}}
 	svc := service.NewAuthService(repo, "secret-de-test")
-	return NewRouter(NewAuthHandler(svc), NewOrderHandler()), repo, svc
+	return NewRouter(NewAuthHandler(svc), NewOrderHandler(nil), svc), repo, svc
 }
 
 // doRequest envoie une requête au router et renvoie la réponse enregistrée.
