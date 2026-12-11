@@ -2,17 +2,17 @@ package handler
 
 import "net/http"
 
-func NewRouter(order *OrderHandler) *http.ServeMux {
+func NewRouter(auth *AuthHandler, order *OrderHandler) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Health - dede
 	mux.HandleFunc("GET /health", Health)
 
-	// // TODO Gabriel — Auth routes
-	// mux.HandleFunc("POST /auth/register", auth.Register)
-	// mux.HandleFunc("POST /auth/login", auth.Login)
+	// Ayman — Auth routes (publiques)
+	mux.HandleFunc("POST /auth/register", auth.Register)
+	mux.HandleFunc("POST /auth/login", auth.Login)
 
-	// // TODO Gabriel — Drop routes
+	// // TODO Ayman — Drop routes
 	// mux.HandleFunc("GET /drops", drop.List)
 	// mux.HandleFunc("GET /drops/{id}", drop.GetByID)
 	// mux.HandleFunc("POST /drops", drop.Create)

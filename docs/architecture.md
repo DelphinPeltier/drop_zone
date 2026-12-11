@@ -28,7 +28,7 @@
       • DELETE /drops/{id} (vendeur du drop) → 204 (erreurs : 403, 404, 409 si déjà ouvert).
       • GET /drops/{id}/stats (vendeur du drop) → 200 : stock, réservées, en paiement, payées, restantes, chiffre d'affaires
       (erreurs : 403, 404) (à coordonner avec la table orders de Delphin).
-  Tests & Qualité (partie Gabriel)
+  Tests & Qualité (partie Ayman)
 
   • Architecture handler → service → repository
   • Tests unitaires en table des services Auth et Drops.
