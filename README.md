@@ -1,96 +1,124 @@
-projet go 
-réaliser par Gabriel et Delphin
+# DropZone — API des ventes flash en Go
 
+Projet du module « Développement Web et API avec Go » (ESGI 2e année), réalisé par **Ayman** (Authentification & Drops) et **Delphin** (Commandes, Concurrence & Simulateur `rush`).
 
-  1. Gabriel — Authentification & Drops
-  Authentification & Sécurité
+DropZone est une API REST JSON écrite avec la bibliothèque standard Go (`net/http`, `database/sql`, `sync`, `context`) garantissant **l'absence totale de survente** lors d'une ruée simultanée sur un stock limité.
 
-  • Hachage des mots de passe avec bcrypt.
-  • JWT avec github.com/golang-jwt/jwt/v5 (génération et validation).
-  • Middlewares HTTP :
-      • Extraction et validation du token JWT (renvoie 401 si absent/invalide).
-      • Contrôle des rôles buyer / seller (renvoie 403 si mauvais rôle).
-  • Endpoints Auth :
-      • POST /auth/register (public) → 201 (erreurs : 400, 409 e-mail déjà pris, 422).
-      • POST /auth/login (public) → 200 + jeton JWT (erreur : 401).
-  
-  
-  Gestion des Drops
+---
 
-  • Modèle & statut calculé : upcoming, live, sold_out, closed (à partir de l'heure d'ouverture et du stock disponible).
-  • Validation des données (prix, stock, date d'ouverture, etc.).
-  • Règles métier vendeur :
-      • Seul un seller peut créer un drop.
-      • Seul le vendeur propriétaire du drop peut le modifier (avant son ouverture uniquement, sinon 409), le supprimer et
-      consulter ses stats.
-  • Endpoints Drops :
-      • GET /drops?status=...&page=...&limit=... (public) → 200 liste paginée (erreur : 400).
-      • GET /drops/{id} (public) → 200 (erreur : 404).
-      • POST /drops (seller) → 201 + en-tête Location (erreurs : 401, 403, 422).
-      • PATCH /drops/{id} (vendeur du drop) → 200 (erreurs : 403, 404, 409 si déjà ouvert).
-      • DELETE /drops/{id} (vendeur du drop) → 204 (erreurs : 403, 404, 409 si déjà ouvert).
-      • GET /drops/{id}/stats (vendeur du drop) → 200 : stock, réservées, en paiement, payées, restantes, chiffre d'affaires
-      (erreurs : 403, 404) (à coordonner avec la table orders de Delphin).
-  Tests & Qualité (partie Gabriel)
+## Prérequis
 
-  • Architecture handler → service → repository
-  • Tests unitaires en table des services Auth et Drops.
-  • Tests des handlers avec net/http/httptest (codes de statut, rôles 401/403, pagination, validation).
+- Go 1.22+
+- Docker & Docker Compose (PostgreSQL 16)
 
+---
 
+## Lancer le projet
 
-  2. Delphin — Commandes & Concurrence
+### 1. Démarrer PostgreSQL
 
-  Gestion des Commandes & Règles métier
+```bash
+docker compose up -d
+```
 
-  • Cycle de vie d'une commande : reserved → payment_pending → paid ou payment_failed ; reserved → expired ou cancelled.
-  • Restitution au stock : toute commande payment_failed, expired ou cancelled rend sa paire au stock.
-  • Règles métier :
-      • Jamais de survente : réservées + en paiement + payées <= stock.
-      • 1 paire max par acheteur et par drop (même avec 50 requêtes simultanées).
-      • Pas avant l'heure : refuser si le drop n'est pas encore ouvert (409).
-  • Endpoints Commandes :
-      • POST /drops/{id}/orders (buyer) → 201 commande reserved (erreurs : 404, 409 épuisé / pas encore ouvert / déjà
-      commandé).
-      • GET /orders/{id} (acheteur de la commande uniquement) → 200 (erreurs : 403, 404).
-      • GET /me/orders (connecté) → 200 liste paginée (erreur : 401).
-      • POST /orders/{id}/pay (acheteur de la commande) → 202 Accepted immédiat (erreurs : 404, 409 statut incompatible).
-      • POST /orders/{id}/cancel (acheteur de la commande) → 200 + restitution stock (erreurs : 404, 409).
+### 2. Configurer les variables d'environnement
 
+Copiez `.env.example` vers `.env` et adaptez vos valeurs locales (ne jamais commiter `.env`) :
 
-  Concurrence & Temps réel backend
+```bash
+cp .env.example .env
+```
 
-  • Double protection du stock :
-      • Dans le code avec sync.Mutex.
-      • En base de données via transaction SQL ou UPDATE ... WHERE stock > 0 + contrainte d'unicité (drop_id, buyer_id) active.
-  • Pool de N workers de paiement :
-      • POST /orders/{id}/pay pousse la commande dans un channel et répond 202.
-      • Les workers consomment le channel, simulent un délai aléatoire + ~10 % de refus (paid vs payment_failed + remise en
-      stock).
-  • Goroutine d'expiration :
-      • Tourne en arrière-plan pour expirer les commandes reserved au-delà du délai configurable (variable d'env) et remettre
-      les paires en stock.
-  • Arrêt propre (Graceful Shutdown) :
-      • signal.NotifyContext + http.Server.Shutdown : sur Ctrl+C, l'API n'accepte plus de requêtes, ferme/draine le channel,
-      laisse les workers terminer les paiements en cours, puis stoppe proprement.
+| Variable | Obligatoire | Défaut | Description |
+| --- | --- | --- | --- |
+| `PORT` | Non | `8080` | Port d'écoute HTTP de l'API |
+| `DATABASE_URL` | **Oui** | — | Chaîne de connexion PostgreSQL (`postgres://user:pass@localhost:5432/dropzone?sslmode=disable`) |
+| `JWT_SECRET` | **Oui** | — | Clé secrète HMAC-SHA256 pour signer les jetons JWT |
+| `PAYMENT_WORKERS` | Non | `5` | Nombre de goroutines dans le pool de paiement |
+| `RESERVATION_TTL` | Non | `15s` | Délai avant expiration automatique d'une commande `reserved` |
+| `UNSAFE_NO_LOCK` | Non | `false` | Bonus soutenance (mode sans verrou) |
 
-  Simulateur cmd/rush
-  • Création des acheteurs (ou lecture depuis un fichier).
-  • Envoi massif simultané de commandes : goroutines, sync.WaitGroup, http.Client partagé.
-  • Lancement des paiements, comptage des codes HTTP, affichage du bilan.
-  • Vérification de l'invariant via GET /drops/{id}/stats (code de sortie 1 en cas de survente).
-  • Second scénario obligatoire : un même acheteur qui envoie 50 commandes simultanées (doit n'en obtenir qu'une seule).
+### 3. Démarrer l'API
 
-  Tests & Qualité (partie Delphin)
+```bash
+go run ./cmd/api
+```
 
-  • Architecture handler → service → repository + interfaces pour orders.
-  • Tests unitaires en table du service Orders.
-  • Tests des handlers avec net/http/httptest.
-  • Test de concurrence obligatoire : 500 goroutines commandent sur un drop de 50 paires → vérifier qu'exactement 50 commandes
-  sont acceptées, lancé avec go test -race ./....
-  
-  
-instealler la bd 
-``
-docker run --name some-postgres -p 5432:5432 -e POSTGRES_PASSWORD=nous -d postgres
-``
+Au démarrage, le schéma SQL (`internal/database/schema.sql`) est embarqué via `//go:embed` et exécuté automatiquement (`CREATE TABLE IF NOT EXISTS`).  
+Sur `Ctrl+C`, l'API effectue un **arrêt propre** : elle cesse d'accepter les requêtes HTTP, ferme le channel de paiement et attend que les workers terminent les paiements en cours avant de fermer PostgreSQL.
+
+---
+
+## Endpoints de l'API
+
+Toutes les erreurs suivent le format JSON uniforme : `{"error": "Conflict", "message": "..."}`.
+
+| Méthode & Route | Rôle | Succès | Erreurs principales |
+| --- | --- | --- | --- |
+| `GET /health` | public | `200` | — |
+| `POST /auth/register` | public | `201` | `400`, `409`, `422` |
+| `POST /auth/login` | public | `200` + JWT | `400`, `401` |
+| `GET /drops?status=...&page=...&limit=...` | public | `200` (paginé) | `400`, `422` |
+| `GET /drops/{id}` | public | `200` | `400`, `404` |
+| `POST /drops` | `seller` | `201` + `Location` | `400`, `401`, `403`, `422` |
+| `PATCH /drops/{id}` | vendeur du drop | `200` | `400`, `403`, `404`, `409`, `422` |
+| `DELETE /drops/{id}` | vendeur du drop | `204` | `400`, `403`, `404`, `409` |
+| `GET /drops/{id}/stats` | vendeur du drop | `200` | `400`, `403`, `404` |
+| `POST /drops/{id}/orders` | `buyer` | `201` (`reserved`) | `400`, `401`, `403`, `404`, `409` |
+| `GET /orders/{id}` | acheteur de la commande | `200` | `400`, `401`, `403`, `404` |
+| `GET /me/orders?page=...&limit=...` | connecté | `200` (paginé) | `401` |
+| `POST /orders/{id}/pay` | acheteur de la commande | `202` (`payment_pending`) | `400`, `401`, `403`, `404`, `409` |
+| `POST /orders/{id}/cancel` | acheteur de la commande | `200` (`cancelled`) | `400`, `401`, `403`, `404`, `409` |
+
+Le contrat OpenAPI 3.0 complet (importable dans Bruno, Postman ou Swagger UI) est disponible dans [docs/collection/openapi.yaml](docs/collection/openapi.yaml).
+
+---
+
+## Lancer le simulateur `rush`
+
+### Scénario 1 — Ruée massive (1 000 acheteurs sur un drop)
+
+```bash
+go run ./cmd/rush \
+  -url http://localhost:8080 \
+  -drop 1 \
+  -buyers 1000 \
+  -workers 200 \
+  -seller-email vendeur@dropzone.test \
+  -seller-password secret123
+```
+
+`rush` inscrit et connecte les acheteurs en JWT, déclenche toutes les réservations simultanément, lance les paiements sur les commandes acceptées, interroge `GET /drops/{id}/stats` et **quitte avec le code de sortie `1` en cas de survente**.
+
+### Scénario 2 — Un même acheteur envoie 50 commandes simultanées (règle 2)
+
+```bash
+go run ./cmd/rush \
+  -url http://localhost:8080 \
+  -drop 1 \
+  -workers 50 \
+  -scenario single
+```
+
+Vérifie qu'au maximum **1 commande** est acceptée (`201`) et que les 49 autres reçoivent `409 Conflict` (code de sortie `1` si la règle est violée).
+
+---
+
+## Tests & Qualité
+
+```bash
+go vet ./...
+go test -race -v ./...
+```
+
+- Tests unitaires en table des services (`auth_service_test.go`, `order_service_test.go`).
+- Tests des middlewares JWT/rôles (`auth_test.go`).
+- Tests HTTP avec `net/http/httptest` (`auth_handler_test.go`, `order_handler_test.go`).
+- Test de concurrence obligatoire : **500 goroutines sur un drop de 50 paires** (vérifie exactement 50 acceptées, 0 survente, 0 data race).
+
+---
+
+## Documentation
+
+- Architecture détaillée et schéma anti-survente : [docs/architecture.md](docs/architecture.md)
+- Contrat OpenAPI 3.0 (Bruno / Postman) : [docs/collection/openapi.yaml](docs/collection/openapi.yaml)
