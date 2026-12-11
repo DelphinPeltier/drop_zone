@@ -26,7 +26,6 @@ type DropRepository interface {
 	Create(ctx context.Context, drop *model.Drop) (*model.Drop, error)
 	GetByID(ctx context.Context, id int64) (*model.Drop, error)
 	List(ctx context.Context, status model.DropStatus, offset, limit int) ([]model.Drop, error)
-	ListBySeller(ctx context.Context, sellerID int64, offset, limit int) ([]model.Drop, error)
 	Update(ctx context.Context, drop *model.Drop) (*model.Drop, error)
 	Delete(ctx context.Context, id int64) error
 }

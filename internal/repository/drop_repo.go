@@ -64,15 +64,6 @@ func (r *PostgresDropRepo) List(ctx context.Context, status model.DropStatus, of
 	return scanDrops(rows)
 }
 
-func (r *PostgresDropRepo) ListBySeller(ctx context.Context, sellerID int64, offset, limit int) ([]model.Drop, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT id, seller_id, product, description, price_cents, stock, remaining_stock, opens_at, created_at FROM drops WHERE seller_id = $1 ORDER BY opens_at, id LIMIT $2 OFFSET $3", sellerID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	return scanDrops(rows)
-}
 
 func (r *PostgresDropRepo) Update(ctx context.Context, drop *model.Drop) (*model.Drop, error) {
 	err := r.db.QueryRowContext(ctx, "UPDATE drops SET product = $1, description = $2, price_cents = $3, stock = $4, remaining_stock = $5, opens_at = $6 WHERE id = $7 RETURNING seller_id, created_at", drop.Product, drop.Description, drop.PriceCents, drop.Stock, drop.RemainingStock, drop.OpensAt, drop.ID).Scan(&drop.SellerID, &drop.CreatedAt)
