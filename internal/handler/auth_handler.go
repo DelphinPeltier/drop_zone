@@ -1,103 +1,78 @@
 package handler
 
-// import (
-// 	"dropzone/internal/httputil"
-// 	"dropzone/internal/service"
-// 	"encoding/json"
-// 	"net/http"
-// )
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
 
-// type AuthHandler struct {
-// 	authService service.AuthService
-// }
+	"dropzone/internal/httputil"
+	"dropzone/internal/model"
+	"dropzone/internal/service"
+)
 
-// func NewAuthHandler(authService service.AuthService) *AuthHandler {
-// 	return &AuthHandler{
-// 		authService: authService,
-// 	}
-// }
+type AuthHandler struct {
+	authService *service.AuthService
+}
 
-// type RegisterRequest struct {
-// 	Email    string `json:"email"`
-// 	Password string `json:"password"`
-// 	Role     string `json:"role"`
-// }
+func NewAuthHandler(authService *service.AuthService) *AuthHandler {
+	return &AuthHandler{authService: authService}
+}
 
-// func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-// 	var req RegisterRequest
+type RegisterRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+}
 
-// 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-// 		httputil.WriteError(
-// 			w,
-// 			http.StatusBadRequest,
-// 			"invalid json",
-// 		)
-// 		return
-// 	}
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
 
-// 	user, err := h.authService.Register(
-// 		r.Context(),
-// 		req.Email,
-// 		req.Password,
-// 		req.Role,
-// 	)
+// POST /auth/register → 201 (400 JSON illisible, 409 email pris, 422 données invalides)
+func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	var req RegisterRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "json invalide")
+		return
+	}
 
-// 	if err != nil {
-// 		httputil.WriteError(
-// 			w,
-// 			http.StatusConflict,
-// 			err.Error(),
-// 		)
-// 		return
-// 	}
+	user, err := h.authService.Register(r.Context(), req.Email, req.Password, model.Role(req.Role))
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrInvalidInput):
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "données invalides")
+		case errors.Is(err, model.ErrEmailTaken):
+			httputil.WriteError(w, http.StatusConflict, "email déjà utilisé")
+		default:
+			log.Printf("register: %v", err) // détail pour nous, pas pour le client
+			httputil.WriteError(w, http.StatusInternalServerError, "erreur interne")
+		}
+		return
+	}
 
-// 	httputil.WriteJSON(
-// 		w,
-// 		http.StatusCreated,
-// 		user,
-// 	)
-// }
+	httputil.WriteJSON(w, http.StatusCreated, user)
+}
 
-// type Login struct {
-// 	Email    string `json:"email"`
-// 	Password string `json:"password"`
-// }
+// POST /auth/login → 200 + token (400 JSON illisible, 401 identifiants invalides)
+func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	var req LoginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "json invalide")
+		return
+	}
 
-// func (h *AuthHandler) Login(
-// 	w http.ResponseWriter,
-// 	r *http.Request,
-// ) {
-// 	var req Login
+	token, err := h.authService.Login(r.Context(), req.Email, req.Password)
+	if err != nil {
+		if errors.Is(err, model.ErrInvalidCredentials) || errors.Is(err, model.ErrInvalidInput) {
+			httputil.WriteError(w, http.StatusUnauthorized, "identifiants invalides")
+			return
+		}
+		log.Printf("login: %v", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "erreur interne")
+		return
+	}
 
-// 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-// 		httputil.WriteError(
-// 			w,
-// 			http.StatusBadRequest,
-// 			"invalid json",
-// 		)
-// 		return
-// 	}
-
-// 	token, err := h.authService.Login(
-// 		r.Context(),
-// 		req.Email,
-// 		req.Password,
-// 	)
-
-// 	if err != nil {
-// 		httputil.WriteError(
-// 			w,
-// 			http.StatusUnauthorized,
-// 			"invalid credentials",
-// 		)
-// 		return
-// 	}
-
-// 	httputil.WriteJSON(
-// 		w,
-// 		http.StatusOK,
-// 		map[string]string{
-// 			"token": token,
-// 		},
-// 	)
-// }
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"token": token})
+}

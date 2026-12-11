@@ -2,6 +2,7 @@ package handler
 
 import (
 	"dropzone/internal/httputil"
+	"dropzone/internal/middleware"
 	"dropzone/internal/model"
 	"dropzone/internal/service"
 	"encoding/json"
@@ -36,11 +37,27 @@ type UpdateDropRequest struct {
 }
 
 func (h *DropHandler) List(w http.ResponseWriter, r *http.Request) {
-	status := r.URL.Query().Get("status")
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	status := model.DropStatus(r.URL.Query().Get("status"))
+	page := 1
+	if p := r.URL.Query().Get("page"); p != "" {
+		v, err := strconv.Atoi(p)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "page invalide")
+			return
+		}
+		page = v
+	}
+	limit := 20
+	if l := r.URL.Query().Get("limit"); l != "" {
+		v, err := strconv.Atoi(l)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "limit invalide")
+			return
+		}
+		limit = v
+	}
 
-	drops, err := h.service.ListDrops(r.Context(), status, page, limit)
+	drops, err := h.service.List(r.Context(), status, page, limit)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -55,7 +72,7 @@ func (h *DropHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	drop, err := h.service.GetDropByID(r.Context(), dropID)
+	drop, err := h.service.GetByID(r.Context(), dropID)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -64,21 +81,25 @@ func (h *DropHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DropHandler) Create(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.ClaimsFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+		return
+	}
+
 	var req CreateDropRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "JSON invalide")
 		return
 	}
 
-	drop := &model.Drop{
+	created, err := h.service.Create(r.Context(), claims.UserID, service.CreateDropInput{
 		Product:     req.Product,
 		Description: req.Description,
 		PriceCents:  req.PriceCents,
 		Stock:       req.Stock,
 		OpensAt:     req.OpensAt,
-	}
-
-	created, err := h.service.CreateDrop(r.Context(), drop)
+	})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -88,6 +109,12 @@ func (h *DropHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DropHandler) Update(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.ClaimsFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+		return
+	}
+
 	dropID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
@@ -100,7 +127,13 @@ func (h *DropHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := h.service.UpdateDrop(r.Context(), dropID, req.Product, req.Description, req.PriceCents, req.Stock, req.OpensAt)
+	updated, err := h.service.Update(r.Context(), dropID, claims.UserID, service.UpdateDropInput{
+		Product:     req.Product,
+		Description: req.Description,
+		PriceCents:  req.PriceCents,
+		Stock:       req.Stock,
+		OpensAt:     req.OpensAt,
+	})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -109,13 +142,19 @@ func (h *DropHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DropHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.ClaimsFrom(r.Context())
+	if !ok {
+		httputil.WriteError(w, http.StatusUnauthorized, "non authentifié")
+		return
+	}
+
 	dropID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
 		return
 	}
 
-	if err := h.service.DeleteDrop(r.Context(), dropID); err != nil {
+	if err := h.service.Delete(r.Context(), dropID, claims.UserID); err != nil {
 		writeServiceError(w, err)
 		return
 	}
@@ -123,16 +162,5 @@ func (h *DropHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DropHandler) Stats(w http.ResponseWriter, r *http.Request) {
-	dropID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "id invalide")
-		return
-	}
-
-	stats, err := h.service.GetDropStats(r.Context(), dropID)
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	httputil.WriteJSON(w, http.StatusOK, stats)
+	httputil.WriteError(w, http.StatusNotImplemented, "stats pas encore implémentées")
 }

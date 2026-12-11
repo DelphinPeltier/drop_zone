@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-func NewRouter(order *OrderHandler, parser middleware.TokenParser) *http.ServeMux {
+func NewRouter(auth *AuthHandler, order *OrderHandler, parser middleware.TokenParser) *http.ServeMux {
 	mux := http.NewServeMux()
 	authMW := middleware.RequireAuth(parser)
 	buyerOnly := middleware.RequireRole(model.RoleBuyer)
@@ -15,11 +15,13 @@ func NewRouter(order *OrderHandler, parser middleware.TokenParser) *http.ServeMu
 	// Health - dede
 	mux.HandleFunc("GET /health", Health)
 
-	// TODO ayman — Auth routes
-	// mux.HandleFunc("POST /auth/register", auth.Register)
-	// mux.HandleFunc("POST /auth/login", auth.Login)
+	// Ayman — Auth routes (publiques)
+	if auth != nil {
+		mux.HandleFunc("POST /auth/register", auth.Register)
+		mux.HandleFunc("POST /auth/login", auth.Login)
+	}
 
-	// TODO ayman — Drop routes
+	// TODO Ayman — Drop routes
 	// mux.HandleFunc("GET /drops", drop.List)
 	// mux.HandleFunc("GET /drops/{id}", drop.GetByID)
 	// mux.Handle("POST /drops", authMW(sellerOnly(http.HandlerFunc(drop.Create))))
@@ -28,11 +30,13 @@ func NewRouter(order *OrderHandler, parser middleware.TokenParser) *http.ServeMu
 	// mux.Handle("GET /drops/{id}/stats", authMW(sellerOnly(http.HandlerFunc(drop.Stats))))
 
 	// Delphin — Order routes
-	mux.Handle("POST /drops/{id}/orders", authMW(buyerOnly(http.HandlerFunc(order.Create))))
-	mux.Handle("GET /orders/{id}", authMW(buyerOnly(http.HandlerFunc(order.GetByID))))
-	mux.Handle("GET /me/orders", authMW(http.HandlerFunc(order.ListMine)))
-	mux.Handle("POST /orders/{id}/pay", authMW(buyerOnly(http.HandlerFunc(order.Pay))))
-	mux.Handle("POST /orders/{id}/cancel", authMW(buyerOnly(http.HandlerFunc(order.Cancel))))
+	if order != nil {
+		mux.Handle("POST /drops/{id}/orders", authMW(buyerOnly(http.HandlerFunc(order.Create))))
+		mux.Handle("GET /orders/{id}", authMW(buyerOnly(http.HandlerFunc(order.GetByID))))
+		mux.Handle("GET /me/orders", authMW(http.HandlerFunc(order.ListMine)))
+		mux.Handle("POST /orders/{id}/pay", authMW(buyerOnly(http.HandlerFunc(order.Pay))))
+		mux.Handle("POST /orders/{id}/cancel", authMW(buyerOnly(http.HandlerFunc(order.Cancel))))
+	}
 
 	return mux
 }

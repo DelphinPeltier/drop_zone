@@ -116,7 +116,7 @@ func TestOrderHandlers_HTTP(t *testing.T) {
 	repo := newStubOrderRepo(2)
 	paymentCh := make(chan int64, 10)
 	svc := service.NewOrderService(repo, paymentCh)
-	mux := NewRouter(NewOrderHandler(svc), fakeTokenParser{})
+	mux := NewRouter(nil, NewOrderHandler(svc), fakeTokenParser{})
 
 	// 1. GET /health (public) -> 200
 	t.Run("GET /health", func(t *testing.T) {

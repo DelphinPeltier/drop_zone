@@ -1,5 +1,5 @@
 projet go 
-réaliser par Gabriel et Delphin
+réaliser par Ayman et Delphin
 
 
 a inster via le termte 
